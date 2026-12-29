@@ -66,6 +66,7 @@ form.col,.col{display:grid;gap:14px}
 .cob{display:flex;gap:6px;justify-content:flex-end}.cob button{padding:6px 10px}
 td.ck1{width:1%;text-align:center}td.ck1 input{width:26px;height:26px;min-height:26px}
 .pend{max-height:46vh;overflow:auto;border:1px solid var(--lin);border-radius:8px}.pend label.ck{padding:4px 12px;border-bottom:1px solid var(--lin)}.pend .n{margin-left:auto}
+.ptot td{font-weight:700}
 /* Impresión en A4 */
 #papel{display:none}
 @page{size:A4;margin:12mm 12mm 15mm;@bottom-right{content:"Página " counter(page) " de " counter(pages);font:9pt system-ui,sans-serif}}
@@ -81,5 +82,6 @@ body>*{display:none!important}body>#papel{display:block!important}
 .plis th.n:first-child+th{width:96pt}.plis .hueco{width:78pt}.plis:has(.hueco) td{height:24pt;vertical-align:middle;border-right:.5pt solid #bbb}.plis:has(.hueco) td:first-child{border-left:.5pt solid #bbb}
 .ptot td{font-weight:700;border-top:1pt solid #000}.psub td{font-style:italic}
 .pres{margin-top:10pt;table-layout:fixed}#papel .pres td{border:.75pt solid #888;font-size:9.5pt;padding:5pt 7pt}.pres b{display:block;font-size:14pt}
+.junto{break-inside:avoid}#papel .gris{color:#000;font-size:9pt}
 .pfir{display:flex;gap:30pt;margin-top:46pt;break-inside:avoid}.pfir div{flex:0 1 210pt;border-top:.75pt solid #000;padding-top:3pt}
 }

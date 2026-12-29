@@ -15,6 +15,15 @@ const normCod = v => { const s = String(v ?? '').trim().replace(/^(\d+)[.,]0+$/,
 const normNum = v => String(v ?? '').trim().toUpperCase().replace(/\s+/g, '').replace(/['’´`‐‑–—_\/]/g, '-');
 const pareceDoc = s => /^\d{1,2}-\d{4,8}$/.test(s);
 const FORMAS = { efectivo: 'Efectivo', datafono: 'Datáfono', cheque: 'Cheque', transferencia: 'Transferencia', bizum: 'Bizum' };
+const CLASES = [['reparto', 'Documentos de reparto'], ['cobro', 'Documentos de cobro'], ['otros', 'Cobros de ElPozo']];
+// Totales por serie; los documentos de ElPozo no tienen serie y van aparte
+const grupo = d => { if (d.clase === 'otros') return 'ElPozo'; const m = d.numero.match(/^(\d{1,2})-/); return m ? 'Serie ' + m[1] : 'Sin serie'; };
+function tablaSeries(l, conCobro, clase = '') {
+  const g = {}; l.forEach(d => (g[grupo(d)] ||= []).push(d));
+  const ord = Object.keys(g).sort((a, b) => (a === 'ElPozo') - (b === 'ElPozo') || a.localeCompare(b, 'es', { numeric: true }));
+  const fila = (n, x) => { const sin = x.filter(d => d.importe == null).length; return `<td>${n}${sin ? ` <span class="gris">(${sin} sin importe)</span>` : ''}</td><td class="n">${x.length}</td><td class="n">${eur(suma(x.filter(d => d.clase === 'reparto'), 'importe'))}</td><td class="n">${eur(suma(x.filter(d => d.clase !== 'reparto'), 'importe'))}</td>${conCobro ? `<td class="n"><b>${eur(suma(x, 'cobrado'))}</b></td>` : ''}`; };
+  return `<table class="${clase}"><thead><tr><th>Serie</th><th class="n">Documentos</th><th class="n">Importe de reparto</th><th class="n">Importe a cobrar de antes</th>${conCobro ? '<th class="n">Cobrado</th>' : ''}</tr></thead><tbody>${ord.map(k => `<tr>${fila(k, g[k])}</tr>`).join('')}<tr class="ptot">${fila('Total', l)}</tr></tbody></table>`;
+}
 const TIPOS = { factura: 'Factura', albaran: 'Albarán' };
 
 let yo = null, usuarios = [], L = { repartidores: [], furgonetas: [], datafonos: [] }, vista = 0;
@@ -96,7 +105,7 @@ addEventListener('hashchange', ruta);
 
 /* ---------- Lista de hojas ---------- */
 const etqEstado = h => h.estado === 'cerrada' ? (h.forzada ? '<span class="etq a">Cerrada con discrepancia</span>' : '<span class="etq v">Cerrada</span>') : h.estado === 'por aclarar' ? '<span class="etq r">Por aclarar</span>' : h.estado === 'en ruta' ? '<span class="etq a">En ruta</span>' : '<span class="etq">Preparando</span>';
-let filtro = 'abiertas', busca = '';
+let filtro = 'abiertas', busca = '', diaRes = '';
 async function verHojas(v) {
   const n = normNum(busca).replace(/[%_*,()\\]/g, ''); let ids = null;
   if (n) ids = [...new Set((await q(sb.from('hoja_documentos').select('hoja_id').ilike('numero', `%${n}%`).order('id', { ascending: false }).limit(300))).map(x => x.hoja_id))].slice(0, 100);
@@ -106,7 +115,16 @@ async function verHojas(v) {
   app.innerHTML = `<div class="fila entre"><h1>Hojas de ruta</h1><button class="p" id="nueva">Nueva hoja de ruta</button></div>
   <div class="fila entre" style="margin-top:16px"><div class="chips">${[['abiertas', 'Abiertas'], ['cerradas', 'Cerradas']].map(([k, t]) => `<button data-f="${k}" aria-pressed="${!n && filtro === k}">${t}</button>`).join('')}</div>
   <form id="bus" class="fila" style="flex:0 1 380px"><input type="search" aria-label="Buscar un documento" placeholder="Buscar un documento por su número" value="${esc(busca)}" style="flex:1"><button>Buscar</button></form></div>
-  <div class="caja lista">${hs.length ? `<div class="tab" style="margin:0"><table><thead><tr><th>Hoja</th><th>Fecha</th><th>Repartidor</th><th>Furgoneta</th><th>Estado</th><th class="n">Vueltos</th><th class="n">Cobrado</th><th class="n">Dinero</th></tr></thead><tbody>${hs.map(h => `<tr class="clic" data-h="${h.id}"><td><a href="#hoja-${h.id}">${h.id}</a></td><td>${fch(h.fecha)}</td><td>${esc(nom(L.repartidores, h.repartidor_id))}</td><td>${esc(nom(L.furgonetas, h.furgoneta_id))}</td><td>${etqEstado(h)}</td><td class="n">${h.hoja_documentos.filter(d => d.vuelto).length} de ${h.hoja_documentos.length}</td><td class="n">${eur(suma(h.hoja_documentos, 'cobrado'))}</td><td class="n">${eur(suma(h.hoja_dinero, 'importe'))}</td></tr>`).join('')}</tbody></table></div>${hs.length === 200 ? '<p class="vacio">Se muestran las 200 más recientes. Para llegar a otras, busca por número de documento.</p>' : ''}` : `<p class="vacio">${n ? 'Ese documento no está en ninguna hoja.' : filtro === 'abiertas' ? 'No hay hojas abiertas.' : 'Todavía no hay hojas cerradas.'}</p>`}</div>`;
+  <div class="caja lista">${hs.length ? `<div class="tab" style="margin:0"><table><thead><tr><th>Hoja</th><th>Fecha</th><th>Repartidor</th><th>Furgoneta</th><th>Estado</th><th class="n">Vueltos</th><th class="n">Cobrado</th><th class="n">Dinero</th></tr></thead><tbody>${hs.map(h => `<tr class="clic" data-h="${h.id}"><td><a href="#hoja-${h.id}">${h.id}</a></td><td>${fch(h.fecha)}</td><td>${esc(nom(L.repartidores, h.repartidor_id))}</td><td>${esc(nom(L.furgonetas, h.furgoneta_id))}</td><td>${etqEstado(h)}</td><td class="n">${h.hoja_documentos.filter(d => d.vuelto).length} de ${h.hoja_documentos.length}</td><td class="n">${eur(suma(h.hoja_documentos, 'cobrado'))}</td><td class="n">${eur(suma(h.hoja_dinero, 'importe'))}</td></tr>`).join('')}</tbody></table></div>${hs.length === 200 ? '<p class="vacio">Se muestran las 200 más recientes. Para llegar a otras, busca por número de documento.</p>' : ''}` : `<p class="vacio">${n ? 'Ese documento no está en ninguna hoja.' : filtro === 'abiertas' ? 'No hay hojas abiertas.' : 'Todavía no hay hojas cerradas.'}</p>`}</div>
+  <section class="caja"><div class="fila entre"><h2>Totales del día por serie</h2><input type="date" id="dia" aria-label="Día" value="${diaRes || hoy()}" style="width:auto"></div><div id="tdia"></div></section>`;
+  const totales = async () => {
+    const f = $('#dia').value; if (!f) return;
+    const l = await todo(() => sb.from('hoja_documentos').select('id,hoja_id,numero,clase,importe,cobrado,hojas_ruta!inner(fecha)').eq('hojas_ruta.fecha', f).order('id')); if (v !== vista || $('#dia')?.value !== f) return;
+    const hj = [...new Set(l.map(d => d.hoja_id))].sort((a, b) => a - b);
+    $('#tdia').innerHTML = l.length ? `<p class="gris" style="margin:6px 0 0">${hj.length === 1 ? 'Hoja' : 'Hojas'} ${hj.join(', ')}</p><div class="tab">${tablaSeries(l, true)}</div>` : '<p class="vacio">No hay documentos en las hojas de ese día.</p>';
+  };
+  $('#dia').onchange = () => { diaRes = $('#dia').value === hoy() ? '' : $('#dia').value; intenta(totales); };
+  intenta(totales);
   $$('[data-h]').forEach(r => r.onclick = () => location.hash = 'hoja-' + r.dataset.h);
   $$('[data-f]').forEach(b => b.onclick = () => { filtro = b.dataset.f; busca = ''; intenta(() => verHojas(vista)); });
   $('#bus').onsubmit = e => { e.preventDefault(); busca = $('input', e.target).value.trim(); intenta(() => verHojas(vista)); };
@@ -137,7 +155,7 @@ async function verHoja(id, v) {
     app.innerHTML = `<div class="fila entre"><div><a href="#hojas">Hojas de ruta</a><h1 style="margin-top:4px">Hoja ${h.id} <span style="font-size:16px;vertical-align:middle">${etqEstado(h)}</span></h1></div><div class="fila" id="bots"></div></div>
     <p id="datos" style="margin:8px 0 0"></p><div class="caja cifras" id="res"></div><div id="causa"></div>
     ${cerr() ? '' : `<section class="caja"><h2>${prep() ? 'Escanear la salida' : 'Escanear el regreso'}</h2>
-      ${prep() ? `<div class="chips" style="margin-top:10px" role="group" aria-label="Clase de documento">${[['reparto', 'Documentos de reparto'], ['cobro', 'Documentos de cobro']].map(([k, t]) => `<button type="button" data-cl="${k}" aria-pressed="${clase === k}">${t}</button>`).join('')}</div>` : '<p class="gris" style="margin:4px 0 0">Cada documento escaneado queda marcado como vuelto.</p>'}
+      ${prep() ? `<div class="chips" style="margin-top:10px" role="group" aria-label="Clase de documento">${CLASES.map(([k, t]) => `<button type="button" data-cl="${k}" aria-pressed="${clase === k}">${t}</button>`).join('')}</div>` : '<p class="gris" style="margin:4px 0 0">Cada documento escaneado queda marcado como vuelto.</p>'}
       <form id="esc" class="esc" style="margin-top:12px"><label>Número de documento<input id="cod" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Escanea o escribe el número"></label><button class="p">${prep() ? 'Añadir' : 'Marcar vuelto'}</button>${prep() ? '<button type="button" id="elegir">Elegir de pendientes</button>' : ''}</form><p id="ult" role="status" aria-live="polite"></p></section>`}
     <div id="docs"></div>
     ${prep() ? '' : `<section class="caja"><h2>Dinero entregado</h2>${cerr() ? '' : `<form id="fdin" class="rej" style="align-items:end;margin-top:12px"><label>Forma de pago<select name="forma">${Object.entries(FORMAS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label><label id="ldat" hidden>Datáfono<select name="dat">${opciones(L.datafonos, null, 'Elige…')}</select></label><label>Importe<input name="imp" inputmode="decimal" autocomplete="off" placeholder="0,00"></label><label id="lref" hidden>Referencia<input name="ref" autocomplete="off" placeholder="Nº de cheque, cliente…"></label><button class="p">Añadir dinero</button></form><p class="error" id="edin" style="margin:12px 0 0"></p>`}<div id="din"></div></section>`}`;
@@ -151,8 +169,9 @@ async function verHoja(id, v) {
       forma.onchange = () => { $('#ldat').hidden = forma.value !== 'datafono'; $('#lref').hidden = forma.value === 'efectivo'; };
       f.onsubmit = async e => {
         e.preventDefault(); const er = $('#edin'), b = $('button', f), imp = leeNum(f.elements.imp.value), dat = f.elements.dat.value; er.textContent = '';
-        if (pareceDoc(normNum(f.elements.imp.value))) { const n = normNum(f.elements.imp.value); f.elements.imp.value = ''; return escanea(n); }
+        if (esDoc(normNum(f.elements.imp.value))) { const n = normNum(f.elements.imp.value); f.elements.imp.value = ''; return escanea(n); }
         if (!imp || Number.isNaN(imp) || imp < 0.01) return er.textContent = 'Escribe un importe mayor que cero.';
+        if (imp >= TOPE) return er.textContent = pasado;
         if (forma.value === 'datafono' && !dat) return er.textContent = L.datafonos.some(x => x.activo) ? 'Elige el datáfono.' : 'No hay datáfonos dados de alta. Se añaden en «Repartidores y listas».';
         b.disabled = true;
         try { await q(sb.from('hoja_dinero').insert({ hoja_id: id, forma: forma.value, importe: Math.round(imp * 100) / 100, datafono_id: forma.value === 'datafono' ? +dat : null, referencia: forma.value === 'efectivo' ? null : f.elements.ref.value.trim() || null })); f.elements.imp.value = ''; f.elements.ref.value = ''; await re(); f.elements.imp.focus(); }
@@ -161,16 +180,20 @@ async function verHoja(id, v) {
     }
     if (matchMedia('(pointer:fine)').matches) cod.focus({ preventScroll: true });
   }
+  // Un lector puede escribir en una casilla de importe si el cursor estaba ahí
+  const esDoc = n => pareceDoc(n) || docs.some(d => d.numero === n);
+  const TOPE = 100000, pasado = 'El importe es demasiado grande. ¿Has escaneado un código en la casilla del importe?';
   const dice = (t, c) => { const u = $('#ult'); if (u) { u.textContent = t; u.className = c; } };
   // Los escaneos se procesan de uno en uno, en orden
   function escanea(n, forzar) { cola = cola.then(async () => { if (v !== vista) return; try { await procesa(n, forzar); } catch (e) { pita(false); dice(`${n}: ${e.message}`, 'mal'); } }); return cola; }
   async function procesa(n, forzar) {
     if (prep()) {
-      if (!forzar && !pareceDoc(n)) { pita(false); return abrir('Código poco habitual', `<p>«${esc(n)}» no tiene el formato de tus documentos (por ejemplo, 2-201636). ¿Lo añades igualmente?</p>`, 'Añadir igualmente', async () => { escanea(n, true); }); }
+      if (!forzar && clase === 'otros' && pareceDoc(n)) { pita(false); return abrir('¿Es de ElPozo?', `<p>«${esc(n)}» parece un documento tuyo, no de ElPozo. ¿Lo añades igualmente como cobro de ElPozo?</p>`, 'Añadir como ElPozo', async () => { escanea(n, true); }); }
+      if (!forzar && clase !== 'otros' && !pareceDoc(n)) { pita(false); return abrir('Código poco habitual', `<p>«${esc(n)}» no tiene el formato de tus documentos (por ejemplo, 2-201636). Si es de ElPozo, cierra esta ventana y elige antes «Cobros de ElPozo». ¿Lo añades igualmente?</p>`, 'Añadir igualmente', async () => { escanea(n, true); }); }
       return agrega(n, clase, null);
     }
     const c = docs.filter(d => d.numero === n);
-    if (!c.length) { pita(false); dice(`${n} no salió en esta hoja.`, 'mal'); return abrir('No está en esta hoja', `<p>El documento <b>${esc(n)}</b> no salió en esta hoja. Puedes añadirlo ahora; quedará marcado como vuelto.</p><label>Añadirlo como<select name="cl"><option value="cobro">Documento de cobro</option><option value="reparto">Documento de reparto</option></select></label>`, 'Añadir', async d => { await agrega(n, d.cl, null, true); }); }
+    if (!c.length) { pita(false); dice(`${n} no salió en esta hoja.`, 'mal'); return abrir('No está en esta hoja', `<p>El documento <b>${esc(n)}</b> no salió en esta hoja. Puedes añadirlo ahora; quedará marcado como vuelto.</p><label>Añadirlo como<select name="cl">${[['cobro', 'Documento de cobro'], ['reparto', 'Documento de reparto'], ['otros', 'Cobro de ElPozo']].map(([k, t]) => `<option value="${k}"${(k === 'otros') === !pareceDoc(n) && k !== 'reparto' ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`, 'Añadir', async d => { await agrega(n, d.cl, null, true); }); }
     const d = c.find(x => !x.vuelto) || c[0];
     if (d.vuelto) { pita(false); return dice(`${n} ya estaba marcado como vuelto.`, 'ojo'); }
     await q(sb.from('hoja_documentos').update({ vuelto: true }).eq('id', d.id)); toca = d.id; pita(true); await re();
@@ -183,7 +206,7 @@ async function verHoja(id, v) {
     if (vuelto) await q(sb.from('hoja_documentos').update({ vuelto: true }).eq('id', r.id));
     toca = r.id; await re(); pita(!r.avisos.length);
     const d = docs.find(x => x.id === r.id);
-    dice(`${n} añadido${d?.cliente_nombre ? ': ' + d.cliente_nombre + (d.importe != null ? ', ' + eur(d.importe) : '') : ', sin datos todavía'}. ${r.avisos.join(' ')}`, r.avisos.length ? 'ojo' : 'bien');
+    dice(`${n} añadido${d?.cliente_nombre ? ': ' + d.cliente_nombre + (d.importe != null ? ', ' + eur(d.importe) : '') : cl === 'otros' ? ' a los cobros de ElPozo. Con «Editar» puedes poner el cliente y el importe' : ', sin datos todavía'}. ${r.avisos.join(' ')}`, r.avisos.length ? 'ojo' : 'bien');
   }
   async function elegir() {
     const [fs, cs] = await Promise.all([todo(() => sb.from('facturas').select('id,numero,cliente_codigo,fecha,importe').order('id')), todo(() => sb.from('clientes').select('codigo,nombre').order('id'))]);
@@ -200,7 +223,7 @@ async function verHoja(id, v) {
   }
   function editarDoc(d) {
     abrir('Documento ' + d.numero, `<div class="rej"><label>Tipo<select name="tipo"><option value="">Sin indicar</option>${Object.entries(TIPOS).map(([k, t]) => `<option value="${k}"${d.tipo === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label><label>Importe<input name="imp" inputmode="decimal" value="${d.importe == null ? '' : num(d.importe)}"></label><label class="ancho">Cliente<input name="cli" list="lcli" autocomplete="off" value="${esc(d.cliente_nombre)}"><datalist id="lcli"></datalist></label><label class="ancho">Nota<input name="nota" value="${esc(d.nota)}"></label></div>${prep() || adm() ? '<div><button type="button" class="plano rojo" id="qui">Quitar de la hoja</button></div>' : ''}`, 'Guardar', async x => {
-      const imp = leeNum(x.imp); if (Number.isNaN(imp)) throw new Error('El importe no es un número.');
+      const imp = leeNum(x.imp); if (Number.isNaN(imp)) throw new Error('El importe no es un número.'); if (Math.abs(imp) >= TOPE) throw new Error(pasado);
       const r = { tipo: x.tipo || null, nota: x.nota.trim() || null }, nombre = x.cli.trim() || null;
       if (nombre !== (d.cliente_nombre || null)) { const c = (await cli()).find(y => plano(y.nombre) === plano(nombre) || y.codigo === normCod(nombre)); r.cliente_nombre = c?.nombre || nombre; r.cliente_codigo = c?.codigo || null; }
       if (cent(imp) !== cent(d.importe) || (imp == null) !== (d.importe == null)) { r.importe = imp; r.importe_manual = imp != null; }
@@ -215,7 +238,7 @@ async function verHoja(id, v) {
   function pinta() {
     const cob = suma(docs, 'cobrado'), dn = suma(din, 'importe'), dif = (cent(dn) - cent(cob)) / 100, vu = docs.filter(d => d.vuelto).length;
     $('#datos').innerHTML = `<b>${fch(h.fecha)}</b> · ${esc(nom(L.repartidores, h.repartidor_id))} · ${esc(nom(L.furgonetas, h.furgoneta_id))} <span class="gris">· Creada por ${esc(nom(usuarios, h.creada_por))}${h.salida_en ? ' · Salida ' + fhora(h.salida_en) : ''}</span>${h.nota ? `<br>${esc(h.nota)}` : ''}`;
-    $('#res').innerHTML = prep() ? `<div><b>${docs.filter(d => d.clase === 'reparto').length}</b>documentos de reparto</div><div><b>${docs.filter(d => d.clase === 'cobro').length}</b>documentos de cobro</div>`
+    $('#res').innerHTML = prep() ? `<div><b>${docs.filter(d => d.clase === 'reparto').length}</b>documentos de reparto</div><div><b>${docs.filter(d => d.clase === 'cobro').length}</b>documentos de cobro</div>${docs.some(d => d.clase === 'otros') ? `<div><b>${docs.filter(d => d.clase === 'otros').length}</b>cobros de ElPozo</div>` : ''}`
       : `<div class="${vu === docs.length ? 'v' : 'r'}"><b>${vu} de ${docs.length}</b>documentos vueltos</div><div><b>${eur(cob)}</b>cobrado en documentos</div><div><b>${eur(dn)}</b>dinero entregado</div><div class="${dif ? 'r' : 'v'}"><b>${dif > 0 ? '+' : ''}${eur(dif)}</b>${dif ? (dif > 0 ? 'sobra dinero' : 'falta dinero') : 'cuadra'}</div>`;
     const fal = docs.filter(d => !d.vuelto);
     $('#causa').innerHTML = cerr() ? `<div class="caja">Cerrada por ${esc(nom(usuarios, h.cerrada_por))} el ${fhora(h.cerrada_en)}.${h.forzada ? `<br><b>Discrepancia:</b> ${[cent(h.diferencia) ? `diferencia de ${eur(h.diferencia)}` : '', h.faltan ? `${h.faltan} ${h.faltan === 1 ? 'documento sin volver' : 'documentos sin volver'}` : ''].filter(Boolean).join(' y ')}.${h.motivo ? `<br><b>Motivo:</b> ${esc(h.motivo)}` : ''}` : ''}</div>`
@@ -228,10 +251,10 @@ async function verHoja(id, v) {
     on('#bel', () => confirmar('Eliminar hoja', `¿Eliminar la hoja ${id} y sus ${docs.length} documentos? No se puede deshacer.`, 'Eliminar', async () => { await q(sb.from('hojas_ruta').delete().eq('id', id)); location.hash = 'hojas'; }));
     on('#bsa', () => confirmar('Confirmar salida', `Salen ${docs.length} documentos con ${nom(L.repartidores, h.repartidor_id)}. A partir de ahora, lo que escanees contará como regreso.`, 'Confirmar salida', async () => { await cola; await q(sb.rpc('salir_hoja', { p_hoja: id })); await re(); }));
     on('#bce', () => intenta(cierra));
-    $('#docs').innerHTML = [['reparto', 'Documentos de reparto'], ['cobro', 'Documentos de cobro']].map(([k, t]) => {
-      const l = docs.filter(d => d.clase === k); if (prep()) l.reverse();
+    $('#docs').innerHTML = CLASES.map(([k, t]) => {
+      const l = docs.filter(d => d.clase === k); if (k === 'otros' && !l.length) return ''; if (prep()) l.reverse();
       return `<section class="caja"><div class="fila entre"><h2>${t} (${l.length})</h2><span class="gris">${eur(suma(l, 'importe'))}</span></div>${l.length ? `<div class="tab"><table><thead><tr>${prep() ? '' : '<th>Vuelto</th>'}<th>Documento</th><th>Cliente</th><th class="n">Importe</th>${prep() ? '' : '<th class="n">Cobrado</th>'}<th></th></tr></thead><tbody>${l.map(filaDoc).join('')}</tbody></table></div>` : '<p class="vacio">Ninguno.</p>'}</section>`;
-    }).join('');
+    }).join('') + (docs.length ? `<section class="caja"><h2>Totales por serie</h2><div class="tab">${tablaSeries(docs, !prep())}</div></section>` : '');
     ligaDocs();
     if (!prep()) {
       const por = {}; din.forEach(x => (por[x.forma] ||= []).push(x));
@@ -256,7 +279,7 @@ async function verHoja(id, v) {
       if (c) {
         c.onfocus = () => c.select();
         c.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); $('#cod')?.focus(); } };
-        c.onchange = () => { const n = normNum(c.value); if (pareceDoc(n)) { c.value = d.cobrado == null ? '' : num(d.cobrado); return escanea(n); } const x = leeNum(c.value); if (Number.isNaN(x)) { aviso('El importe no es un número.'); c.value = d.cobrado == null ? '' : num(d.cobrado); return; } pon({ cobrado: x == null ? null : Math.round(x * 100) / 100 }); };
+        c.onchange = () => { const n = normNum(c.value); if (esDoc(n)) { c.value = d.cobrado == null ? '' : num(d.cobrado); return escanea(n); } const x = leeNum(c.value); if (Number.isNaN(x) || Math.abs(x) >= TOPE) { aviso(Number.isNaN(x) ? 'El importe no es un número.' : pasado); c.value = d.cobrado == null ? '' : num(d.cobrado); return; } pon({ cobrado: x == null ? null : Math.round(x * 100) / 100 }); };
       }
     });
   }
@@ -279,10 +302,10 @@ async function verHoja(id, v) {
     papel.innerHTML = regreso ? `${cab}
       <table class="pres"><tr><td>Documentos vueltos<b>${docs.length - fal.length} de ${docs.length}</b></td><td>Cobrado en documentos<b>${eur(cob)}</b></td><td>Dinero entregado<b>${eur(dn)}</b></td><td>Diferencia<b>${dif > 0 ? '+' : ''}${eur(dif)}</b></td></tr></table>
       <p><b>Estado: ${estado}</b>${abierta ? '. La hoja sigue abierta y los datos pueden cambiar.' : `, por ${esc(nom(usuarios, h.cerrada_por))} el ${fhora(h.cerrada_en)}.`}${h.motivo ? `<br><b>Motivo de la discrepancia:</b> ${esc(h.motivo)}` : ''}${fal.length ? `<br><b>No han vuelto:</b> ${fal.map(d => esc(d.numero + (d.cliente_nombre ? ` (${d.cliente_nombre})` : ''))).join(', ')}` : ''}</p>
-      ${seccion('reparto', 'Documentos de reparto')}${seccion('cobro', 'Documentos de cobro')}
+      ${CLASES.map(c => seccion(...c)).join('')}<div class="junto"><h2>Totales por serie</h2>${tablaSeries(docs, regreso, 'plis')}</div>
       <h2>Dinero entregado</h2>${din.length ? `<table class="plis"><thead><tr><th>Forma de pago</th><th>Detalle</th><th class="n">Importe</th></tr></thead><tbody>${Object.keys(FORMAS).filter(k => por[k]).map(k => por[k].map(x => `<tr><td>${FORMAS[k]}</td><td>${esc([nom(L.datafonos, x.datafono_id), x.referencia].filter(Boolean).join(', '))}</td><td class="n">${eur(x.importe)}</td></tr>`).join('') + (por[k].length > 1 ? `<tr class="psub"><td colspan="2">Suma ${FORMAS[k].toLowerCase()}</td><td class="n">${eur(suma(por[k], 'importe'))}</td></tr>` : '')).join('')}<tr class="ptot"><td colspan="2">Total</td><td class="n">${eur(dn)}</td></tr></tbody></table>` : '<p>No se ha registrado dinero.</p>'}
       ${firmas(['Firma del repartidor', 'Firma de la oficina'])}`
-      : `${cab}${prep() ? '<p><b>Borrador:</b> la salida todavía no está confirmada.</p>' : ''}${seccion('reparto', 'Documentos de reparto')}${seccion('cobro', 'Documentos de cobro')}${firmas(['Firma del repartidor a la salida'])}`;
+      : `${cab}${prep() ? '<p><b>Borrador:</b> la salida todavía no está confirmada.</p>' : ''}${CLASES.map(c => seccion(...c)).join('')}<div class="junto"><h2>Totales por serie</h2>${tablaSeries(docs, regreso, 'plis')}</div>${firmas(['Firma del repartidor a la salida'])}`;
     const t = document.title; document.title = `${regreso ? 'Reporte de regreso' : 'Hoja de ruta'} ${h.id} ${h.fecha}`;
     addEventListener('afterprint', () => { document.title = t; }, { once: true });
     print();
