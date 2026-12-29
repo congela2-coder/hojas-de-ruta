@@ -220,9 +220,10 @@ async function verHoja(id, v) {
     const fal = docs.filter(d => !d.vuelto);
     $('#causa').innerHTML = cerr() ? `<div class="caja">Cerrada por ${esc(nom(usuarios, h.cerrada_por))} el ${fhora(h.cerrada_en)}.${h.forzada ? `<br><b>Discrepancia:</b> ${[cent(h.diferencia) ? `diferencia de ${eur(h.diferencia)}` : '', h.faltan ? `${h.faltan} ${h.faltan === 1 ? 'documento sin volver' : 'documentos sin volver'}` : ''].filter(Boolean).join(' y ')}.${h.motivo ? `<br><b>Motivo:</b> ${esc(h.motivo)}` : ''}` : ''}</div>`
       : h.estado === 'por aclarar' ? `<div class="caja"><b class="rojo">Por aclarar antes de cerrar</b><br>${dif || fal.length ? [dif ? `Hay una diferencia de ${eur(dif)}.` : '', fal.length ? `${fal.length === 1 ? 'No ha vuelto' : 'No han vuelto'}: ${fal.map(d => esc(d.numero)).join(', ')}.` : ''].filter(Boolean).join('<br>') : 'Ya está todo correcto. Puedes cerrar la hoja.'}</div>` : '';
-    const bt = $('#bots'); bt.innerHTML = cerr() ? (adm() ? '<button id="bre">Reabrir</button>' : '') : `<button id="bed">Editar</button>${prep() ? `<button id="bel">Eliminar</button><button class="p" id="bsa">Confirmar salida</button>` : '<button class="p" id="bce">Cerrar hoja</button>'}`;
+    const bt = $('#bots'); bt.innerHTML = `<button id="bim">Imprimir salida</button>${prep() ? '' : '<button id="bir">Imprimir reporte</button>'}` + (cerr() ? (adm() ? '<button id="bre">Reabrir</button>' : '') : `<button id="bed">Editar</button>${prep() ? `<button id="bel">Eliminar</button><button class="p" id="bsa">Confirmar salida</button>` : '<button class="p" id="bce">Cerrar hoja</button>'}`);
     const on = (s, f) => { const b = $(s); if (b) b.onclick = f; };
     on('#bre', () => confirmar('Reabrir hoja', 'La hoja volverá a «Por aclarar» y se podrá modificar.', 'Reabrir', async () => { await q(sb.rpc('reabrir_hoja', { p_hoja: id })); await re(); }));
+    on('#bim', () => intenta(() => imprime(false))); on('#bir', () => intenta(() => imprime(true)));
     on('#bed', () => editarHoja(h, re));
     on('#bel', () => confirmar('Eliminar hoja', `¿Eliminar la hoja ${id} y sus ${docs.length} documentos? No se puede deshacer.`, 'Eliminar', async () => { await q(sb.from('hojas_ruta').delete().eq('id', id)); location.hash = 'hojas'; }));
     on('#bsa', () => confirmar('Confirmar salida', `Salen ${docs.length} documentos con ${nom(L.repartidores, h.repartidor_id)}. A partir de ahora, lo que escanees contará como regreso.`, 'Confirmar salida', async () => { await cola; await q(sb.rpc('salir_hoja', { p_hoja: id })); await re(); }));
@@ -258,6 +259,33 @@ async function verHoja(id, v) {
         c.onchange = () => { const n = normNum(c.value); if (pareceDoc(n)) { c.value = d.cobrado == null ? '' : num(d.cobrado); return escanea(n); } const x = leeNum(c.value); if (Number.isNaN(x)) { aviso('El importe no es un número.'); c.value = d.cobrado == null ? '' : num(d.cobrado); return; } pon({ cobrado: x == null ? null : Math.round(x * 100) / 100 }); };
       }
     });
+  }
+  // Impresión: se rellena #papel, que solo existe sobre el papel
+  async function imprime(regreso) {
+    await cola; await re(); if (v !== vista) return;
+    const cods = [...new Set(docs.map(d => d.cliente_codigo).filter(Boolean))], pob = new Map();
+    if (!regreso && cods.length) (await q(sb.from('clientes').select('codigo,poblacion').in('codigo', cods))).forEach(c => pob.set(c.codigo, c.poblacion));
+    const cob = suma(docs, 'cobrado'), dn = suma(din, 'importe'), dif = (cent(dn) - cent(cob)) / 100, fal = docs.filter(d => !d.vuelto), abierta = !cerr();
+    const estado = h.estado === 'cerrada' ? (h.forzada ? 'Cerrada con discrepancia' : 'Cerrada') : h.estado === 'por aclarar' ? 'Por aclarar' : h.estado === 'en ruta' ? 'En ruta' : 'Preparando';
+    const cab = `<div class="pcab"><div><h1>${regreso ? 'Reporte de regreso' : 'Hoja de ruta'}</h1><div>Hoja nº <b>${h.id}</b></div></div><table class="pdat"><tr><th>Fecha</th><td>${fch(h.fecha)}</td></tr><tr><th>Repartidor</th><td>${esc(nom(L.repartidores, h.repartidor_id))}</td></tr><tr><th>Furgoneta</th><td>${esc(nom(L.furgonetas, h.furgoneta_id))}</td></tr><tr><th>Creada por</th><td>${esc(nom(usuarios, h.creada_por))}</td></tr>${h.salida_en ? `<tr><th>Salida</th><td>${fhora(h.salida_en)}</td></tr>` : ''}</table></div>${h.nota ? `<p><b>Nota:</b> ${esc(h.nota)}</p>` : ''}`;
+    const seccion = (k, t) => {
+      const l = docs.filter(d => d.clase === k), sin = l.filter(d => d.importe == null).length; if (!l.length) return '';
+      const pie = `Total${sin ? ` (${sin} sin importe)` : ''}`;
+      return `<h2>${t} (${l.length})</h2><table class="plis"><thead><tr><th class="n">Nº</th><th>Documento</th><th>Cliente</th><th class="n">Importe</th>${regreso ? '<th>Vuelto</th><th class="n">Cobrado</th><th class="n">Queda</th>' : '<th class="hueco">Cobrado</th><th class="hueco">Forma de pago</th>'}</tr></thead><tbody>${l.map((d, i) => `<tr><td class="n">${i + 1}</td><td><b>${esc(d.numero)}</b>${d.tipo === 'albaran' ? ' Albarán' : ''}</td><td>${esc(d.cliente_nombre || '')}${pob.get(d.cliente_codigo) ? `, ${esc(pob.get(d.cliente_codigo))}` : ''}${d.nota ? `<br><i>${esc(d.nota)}</i>` : ''}</td><td class="n">${eur(d.importe)}</td>${regreso ? `<td>${d.vuelto ? 'Sí' : '<b>NO</b>'}</td><td class="n">${eur(d.cobrado)}</td><td class="n">${d.importe != null && cent(d.importe) !== cent(d.cobrado) ? eur((cent(d.importe) - cent(d.cobrado)) / 100) : ''}</td>` : '<td></td><td></td>'}</tr>`).join('')}<tr class="ptot"><td></td><td colspan="2">${pie}</td><td class="n">${eur(suma(l, 'importe'))}</td>${regreso ? `<td></td><td class="n">${eur(suma(l, 'cobrado'))}</td><td></td>` : '<td></td><td></td>'}</tr></tbody></table>`;
+    };
+    const firmas = l => `<div class="pfir">${l.map(x => `<div>${x}</div>`).join('')}</div>`, por = {};
+    din.forEach(x => (por[x.forma] ||= []).push(x));
+    const papel = $('#papel');
+    papel.innerHTML = regreso ? `${cab}
+      <table class="pres"><tr><td>Documentos vueltos<b>${docs.length - fal.length} de ${docs.length}</b></td><td>Cobrado en documentos<b>${eur(cob)}</b></td><td>Dinero entregado<b>${eur(dn)}</b></td><td>Diferencia<b>${dif > 0 ? '+' : ''}${eur(dif)}</b></td></tr></table>
+      <p><b>Estado: ${estado}</b>${abierta ? '. La hoja sigue abierta y los datos pueden cambiar.' : `, por ${esc(nom(usuarios, h.cerrada_por))} el ${fhora(h.cerrada_en)}.`}${h.motivo ? `<br><b>Motivo de la discrepancia:</b> ${esc(h.motivo)}` : ''}${fal.length ? `<br><b>No han vuelto:</b> ${fal.map(d => esc(d.numero + (d.cliente_nombre ? ` (${d.cliente_nombre})` : ''))).join(', ')}` : ''}</p>
+      ${seccion('reparto', 'Documentos de reparto')}${seccion('cobro', 'Documentos de cobro')}
+      <h2>Dinero entregado</h2>${din.length ? `<table class="plis"><thead><tr><th>Forma de pago</th><th>Detalle</th><th class="n">Importe</th></tr></thead><tbody>${Object.keys(FORMAS).filter(k => por[k]).map(k => por[k].map(x => `<tr><td>${FORMAS[k]}</td><td>${esc([nom(L.datafonos, x.datafono_id), x.referencia].filter(Boolean).join(', '))}</td><td class="n">${eur(x.importe)}</td></tr>`).join('') + (por[k].length > 1 ? `<tr class="psub"><td colspan="2">Suma ${FORMAS[k].toLowerCase()}</td><td class="n">${eur(suma(por[k], 'importe'))}</td></tr>` : '')).join('')}<tr class="ptot"><td colspan="2">Total</td><td class="n">${eur(dn)}</td></tr></tbody></table>` : '<p>No se ha registrado dinero.</p>'}
+      ${firmas(['Firma del repartidor', 'Firma de la oficina'])}`
+      : `${cab}${prep() ? '<p><b>Borrador:</b> la salida todavía no está confirmada.</p>' : ''}${seccion('reparto', 'Documentos de reparto')}${seccion('cobro', 'Documentos de cobro')}${firmas(['Firma del repartidor a la salida'])}`;
+    const t = document.title; document.title = `${regreso ? 'Reporte de regreso' : 'Hoja de ruta'} ${h.id} ${h.fecha}`;
+    addEventListener('afterprint', () => { document.title = t; }, { once: true });
+    print();
   }
   async function cierra() {
     await cola; const r = await q(sb.rpc('cerrar_hoja', { p_hoja: id })); await re();
